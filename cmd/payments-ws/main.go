@@ -22,7 +22,7 @@ func main() {
 	defer conn.Close(ctx)
 
 	hub := infrastructure.NewWebSocketHub()
-	repo := infrastructure.NewPaymentRepositoryPostgres(conn, hub)
+	repo := infrastructure.NewPaymentRepositoryPostgresWithHub(conn, hub)
 	service := infrastructure.NewPaymentService(repo)
 
 	r := chi.NewRouter()
