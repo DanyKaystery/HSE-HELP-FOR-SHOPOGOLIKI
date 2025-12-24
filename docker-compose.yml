@@ -1,0 +1,176 @@
+services:
+
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: pass
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./orders_init.sql:/docker-entrypoint-initdb.d/10_orders_init.sql:ro
+      - ./orders_inbox.sql:/docker-entrypoint-initdb.d/11_orders_inbox.sql:ro
+      - ./payments_init.sql:/docker-entrypoint-initdb.d/20_payments_init.sql:ro
+      - ./payments_orderid.sql:/docker-entrypoint-initdb.d/21_payments_orderid.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d payments"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: user
+      RABBITMQ_DEFAULT_PASS: pass
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  orders-http:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CMD_PATH: cmd/orders-service
+    command: ["/app"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_DSN: postgres://user:pass@postgres:5432/payments?sslmode=disable
+    ports:
+      - "8081:8081"
+    restart: unless-stopped
+
+  orders-ws:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CMD_PATH: cmd/orders-ws
+    command: ["/app"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      POSTGRES_DSN: postgres://user:pass@postgres:5432/payments?sslmode=disable
+      RABBITMQ_URL: amqp://user:pass@rabbitmq:5672/
+    ports:
+      - "8084:8084"
+    restart: unless-stopped
+
+  orders-rabbit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CMD_PATH: cmd/orders-rabbit
+    command: ["/app"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      POSTGRES_DSN: postgres://user:pass@postgres:5432/payments?sslmode=disable
+      RABBITMQ_URL: amqp://user:pass@rabbitmq:5672/
+    restart: unless-stopped
+
+  orders-rabbit-pub:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CMD_PATH: cmd/orders-rabbit-pub
+    command: ["/app"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      POSTGRES_DSN: postgres://user:pass@postgres:5432/payments?sslmode=disable
+      RABBITMQ_URL: amqp://user:pass@rabbitmq:5672/
+    restart: unless-stopped
+
+  payments-http:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CMD_PATH: cmd/payments-http
+    command: ["/app"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_DSN: postgres://user:pass@postgres:5432/payments?sslmode=disable
+    ports:
+      - "8083:8083"
+    restart: unless-stopped
+
+  payments-rabbit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CMD_PATH: cmd/payments-rabbit
+    command: ["/app"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      POSTGRES_DSN: postgres://user:pass@postgres:5432/payments?sslmode=disable
+      RABBITMQ_URL: amqp://user:pass@rabbitmq:5672/
+    restart: unless-stopped
+
+  payments-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CMD_PATH: cmd/payments-service
+    command: ["/app"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      POSTGRES_DSN: postgres://user:pass@postgres:5432/payments?sslmode=disable
+      RABBITMQ_URL: amqp://user:pass@rabbitmq:5672/
+    restart: unless-stopped
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CMD_PATH: cmd/api-gateway
+    command: ["/app"]
+    ports:
+      - "9095:9095"
+    depends_on:
+      - orders-http
+      - payments-http
+    environment:
+      ORDERS_WS_URL: ws://localhost:9095/ws/payments
+      ORDERS_HTTP_URL: http://orders-http:8081
+      PAYMENTS_HTTP_URL: http://payments-http:8083
+      PAYMENTS_WS_URL: ws://payments-http:8083/ws
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
